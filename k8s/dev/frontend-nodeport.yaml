@@ -1,0 +1,16 @@
+# D2-02.3 Expose the frontend to the host browser: http://192.168.56.10:30080
+# Selects the frontend pods by label app=opsflow-frontend (must match the Deployment
+# from D2-02.2). nginx in the frontend image proxies /api, /health and /metrics to the
+# backend Service, so only this one port is published. MySQL and the backend stay
+# ClusterIP/headless only.
+apiVersion: v1
+kind: Service
+metadata:
+  name: opsflow-frontend-nodeport
+  namespace: opsflow-dev
+  labels: { app: opsflow-frontend, team: sirius, env: dev }
+spec:
+  type: NodePort
+  selector: { app: opsflow-frontend }
+  ports:
+    - { name: http, port: 80, targetPort: 8080, nodePort: 30080 }

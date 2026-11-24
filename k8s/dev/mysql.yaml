@@ -1,0 +1,83 @@
+# D2-03.1 MySQL for DEV: headless Service + StatefulSet with a persistent volume.
+# No credential values live here. They come from the Secret "mysql-credentials"
+# (keys: MYSQL_ROOT_PASSWORD, MYSQL_USER, MYSQL_PASSWORD), created by
+# scripts/dev/create-secrets.sh and never committed.
+#
+# Schema/seed: the optional ConfigMap "mysql-initdb" (built from database/*.sql by
+# scripts/dev/create-initdb-configmap.sh) is run by the MySQL image on FIRST start only,
+# i.e. when the volume is empty. A pod restart reuses the existing data.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+  namespace: opsflow-dev
+  labels: { app: opsflow-mysql, team: sirius, env: dev }
+spec:
+  clusterIP: None          # headless: stable DNS name mysql.opsflow-dev.svc, ClusterIP only
+  selector: { app: opsflow-mysql }
+  ports:
+    - { name: mysql, port: 3306, targetPort: 3306 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql
+  namespace: opsflow-dev
+  labels: { app: opsflow-mysql, team: sirius, env: dev }
+spec:
+  serviceName: mysql
+  replicas: 1
+  selector:
+    matchLabels: { app: opsflow-mysql }
+  template:
+    metadata:
+      labels: { app: opsflow-mysql, team: sirius, env: dev }
+    spec:
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: mysql
+          image: mysql:8.4
+          ports:
+            - { name: mysql, containerPort: 3306 }
+          env:
+            - { name: MYSQL_DATABASE, value: opsflow }
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom: { secretKeyRef: { name: mysql-credentials, key: MYSQL_ROOT_PASSWORD } }
+            - name: MYSQL_USER
+              valueFrom: { secretKeyRef: { name: mysql-credentials, key: MYSQL_USER } }
+            - name: MYSQL_PASSWORD
+              valueFrom: { secretKeyRef: { name: mysql-credentials, key: MYSQL_PASSWORD } }
+          args: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          startupProbe:
+            exec: { command: ["mysqladmin", "ping", "-h", "127.0.0.1"] }
+            periodSeconds: 5
+            failureThreshold: 36        # up to 3 min for first-time initialisation
+          readinessProbe:
+            exec: { command: ["mysqladmin", "ping", "-h", "127.0.0.1"] }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec: { command: ["mysqladmin", "ping", "-h", "127.0.0.1"] }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/mysql }
+            - { name: initdb, mountPath: /docker-entrypoint-initdb.d, readOnly: true }
+      volumes:
+        - name: initdb
+          configMap:
+            name: mysql-initdb
+            optional: true
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: { app: opsflow-mysql, team: sirius, env: dev }
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: local-path     # K3s built-in provisioner (see DR-1)
+        resources:
+          requests: { storage: 2Gi }
