@@ -146,14 +146,27 @@ the cost record. PROD targets in Prometheus show as down; that is expected.
 
 1. The commit is on `main`, Jenkins built, tested, scanned (Trivy gate) and pushed it to ECR; DEV runs it and
    DEV verification passed.
-2. Tag the release: [Laptop] `git tag v1.0.x <commit>` then `git push origin v1.0.x`.
+2. Tag the release on the commit DEV runs. [Laptop] find the image tag DEV runs (`<version>-<short sha>`):
+   ```powershell
+   vagrant ssh -c "kubectl -n opsflow-dev get deploy -o custom-columns=NAME:.metadata.name,IMAGE:.spec.template.spec.containers[0].image"
+   git tag -a v1.0.x <short sha> -m "Release v1.0.x"
+   git push origin v1.0.x
+   ```
 3. Jenkins picks up the tag (SCM polling, A-07) and stops at the **manual approval**. The approver checks the
    DEV result and approves.
 4. Jenkins deploys **the same image digest** to PROD through the SSH tunnel (DR-3) and runs the PROD
    verification stage: rollout, health, smoke test.
-5. **Digest check:** the ECR digest of the tag equals the image ID running on DEV and on PROD.
-   `<commands added with D4-02.4>`
-6. Fill in the release record: version, commit, image digests, approver, time, verification result.
+5. **Digest check:** DEV, ECR and PROD run the same images. [Laptop], on the office network, DEV VM running:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\release\digest-check.ps1 -Tag <version>-<short sha> -Release v1.0.x
+   ```
+   For backend and frontend it checks that both deployments run the tag, that the config digest (image ID) is
+   the same in DEV K3s, in ECR and in PROD K3s, and that the PROD pods pulled the ECR digest. DEV imports
+   images with `docker save | ctr import`, so the config digest is the value to compare there. The result is
+   saved to `docs/releases/v1.0.x-digest-check.md`; exit code 1 means a mismatch: do not record the release
+   as successful.
+6. Fill in the [release record](release-record.md): version, commit, image tag, digests, Jenkins build,
+   approver, time, verification result, link to the digest check file.
 7. If verification fails: roll back (section 6).
 
 ## 6. Rollback (D5-02.3)
